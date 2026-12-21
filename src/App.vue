@@ -59,7 +59,7 @@ interface AppSettings {
 const DEFAULT_SETTINGS: AppSettings = {
   alwaysShowLyrics: true,
   lyricsHighlight: "progressive",
-  maintainVolume: false,
+  maintainVolume: true,
 };
 
 function readStoredSettings(): AppSettings {
