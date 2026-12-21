@@ -45,7 +45,8 @@ const siteSlot = ref<HTMLElement | null>(null);
 const siteInited = ref(false);
 const siteError = ref("");
 const SETTINGS_KEY = "ytmusic-app:settings:v1";
-const VOLUME_KEY = "ytmusic-app:volume:v1";
+const VOLUME_KEY = "ytmusic-app:volume:v2";
+const LEGACY_VOLUME_KEY = "ytmusic-app:volume:v1";
 
 type LyricsHighlightMode = "progressive" | "full";
 
@@ -177,6 +178,7 @@ function persistLyricsCache() {
 
 function readStoredVolume(): number | null {
   try {
+    localStorage.removeItem(LEGACY_VOLUME_KEY);
     const raw = localStorage.getItem(VOLUME_KEY);
     if (raw === null) return null;
     const value = Number(raw);
@@ -785,7 +787,11 @@ function toggleMaintainVolume() {
     volumeRestored = false;
     if (connected.value) {
       volumeRestored = true;
-      restoreVolume();
+      if (readStoredVolume() === null) {
+        persistVolume(player.value.volume);
+      } else {
+        restoreVolume();
+      }
     }
     return;
   }

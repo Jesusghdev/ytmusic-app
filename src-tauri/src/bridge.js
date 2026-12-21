@@ -34,6 +34,8 @@
   var pendingDurationSamples = 0;
   var lastReportedVolume = -1;
   var ignoreVolumeUntil = 0;
+  var pendingRestoreVolume = null;
+  var pendingRestoreUntil = 0;
 
   function video() {
     return (
@@ -451,6 +453,7 @@
     }
 
     var queue = readQueueWindow(currentVideoId);
+    var volInfo = readPlayerVolume(mp, el);
 
     return {
       title: meta.title,
@@ -461,10 +464,49 @@
       duration: duration,
       position: position,
       playing: playing,
-      volume: el && isFinite(el.volume) ? el.volume : 1,
+      volume: volInfo.value,
+      _volumeReady: volInfo.ready,
       liked: readLikeStatus(),
       next_track: queue.nextTrack,
       prefetch_tracks: queue.prefetchTracks,
+    };
+  }
+
+  function readPlayerVolume(mp, el) {
+    if (mp && typeof mp.getVolume === "function") {
+      try {
+        if (typeof mp.isMuted === "function" && mp.isMuted()) {
+          return { value: 0, ready: true };
+        }
+        var mpVol = mp.getVolume();
+        if (isFinite(mpVol)) {
+          return {
+            value: Math.max(0, Math.min(100, mpVol)) / 100,
+            ready: true,
+          };
+        }
+      } catch (error) {
+        /* continuar con respaldo */
+      }
+    }
+
+    var slider = document.querySelector("ytmusic-player-bar #volume-slider");
+    if (slider) {
+      var rawSlider =
+        typeof slider.value === "number"
+          ? slider.value
+          : Number(slider.getAttribute("value"));
+      if (isFinite(rawSlider)) {
+        return {
+          value: Math.max(0, Math.min(100, rawSlider)) / 100,
+          ready: true,
+        };
+      }
+    }
+
+    return {
+      value: el && isFinite(el.volume) ? el.volume : 1,
+      ready: false,
     };
   }
 
@@ -540,8 +582,27 @@
     try {
       if (location.hostname !== "music.youtube.com") return;
 
+      if (pendingRestoreVolume !== null) {
+        if (Date.now() > pendingRestoreUntil) {
+          pendingRestoreVolume = null;
+          pendingRestoreUntil = 0;
+        } else {
+          var mpReady = moviePlayer();
+          if (mpReady && typeof mpReady.setVolume === "function") {
+            var targetVol = pendingRestoreVolume;
+            pendingRestoreVolume = null;
+            pendingRestoreUntil = 0;
+            window.__ytm.volume(targetVol, false);
+            return;
+          }
+        }
+      }
+
       var state = readState();
-      if (isFinite(state.volume)) {
+      var volumeReady = !!state._volumeReady;
+      delete state._volumeReady;
+
+      if (volumeReady && isFinite(state.volume)) {
         if (lastReportedVolume < 0) {
           lastReportedVolume = state.volume;
         } else if (Math.abs(state.volume - lastReportedVolume) >= 0.01) {
@@ -757,25 +818,36 @@
     volume: function (value, userChanged) {
       var el = video();
       var mp = moviePlayer();
-      if (!el && (!mp || typeof mp.setVolume !== "function")) return;
-
       var clamped = Math.max(0, Math.min(1, value));
+
       if (userChanged === false) {
-        ignoreVolumeUntil = Date.now() + 1500;
+        ignoreVolumeUntil = Date.now() + 2000;
+        if (!mp || typeof mp.setVolume !== "function") {
+          pendingRestoreVolume = clamped;
+          pendingRestoreUntil = Date.now() + 15000;
+          return;
+        }
+      } else {
+        pendingRestoreVolume = null;
+        pendingRestoreUntil = 0;
       }
 
+      if (!el && (!mp || typeof mp.setVolume !== "function")) return;
+
+      var appliedToPlayer = false;
       if (mp && typeof mp.setVolume === "function") {
         try {
           if (clamped > 0 && typeof mp.unMute === "function") {
             mp.unMute();
           }
           mp.setVolume(Math.round(clamped * 100));
+          appliedToPlayer = true;
         } catch (error) {
           /* continuar con el elemento <video> */
         }
       }
 
-      if (el) {
+      if (!appliedToPlayer && el) {
         el.volume = clamped;
         if (clamped > 0) el.muted = false;
       }
